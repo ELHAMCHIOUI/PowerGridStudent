@@ -1,5 +1,5 @@
 """Affichage graphique d'un terrain et d'un réseau dans une image PNG (Pillow)."""
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from Terrain import Terrain, Case
 
@@ -22,7 +22,11 @@ def dessiner(t: Terrain, reseau=None, fichier: str = "reseau.png",
     img = Image.new("RGB", (w * taille_case, h * taille_case + bandeau), "white")
     d = ImageDraw.Draw(img)
     if titre:
-        d.text((8, 8), titre, fill=(0, 0, 0))
+        try:
+            police = ImageFont.truetype("DejaVuSans.ttf", 15)
+        except OSError:  # police absente : la police par défaut n'a pas le symbole €
+            police, titre = ImageFont.load_default(), titre.replace("€", "EUR")
+        d.text((8, 6), titre, fill=(0, 0, 0), font=police)
 
     def centre(i, j):
         return (j * taille_case + taille_case // 2,
