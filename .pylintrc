@@ -1,0 +1,10 @@
+[MAIN]
+fail-under=8.0
+
+[BASIC]
+# Noms de modules imposés par le sujet (PascalCase), noms courts usuels en algorithmique
+module-rgx=[A-Za-z_][A-Za-z0-9_]*$
+good-names=i,j,k,n,c,v,d,t,r,g,h,w,a,b,f,p,S,A,B,dA,dB,x,y,ei,ej,ni,nj,x0,y0,i1,i2,j1,j2,ep,nd
+
+[MESSAGES CONTROL]
+disable=missing-module-docstring,missing-class-docstring,missing-function-docstring,too-few-public-methods

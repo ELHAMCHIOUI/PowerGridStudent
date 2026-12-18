@@ -1,4 +1,4 @@
-
 unittest-xml-reporting
-
 Pillow
+pylint
+coverage
