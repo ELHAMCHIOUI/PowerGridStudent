@@ -1,196 +1,284 @@
+"""Stratégies de configuration d'un réseau électrique sur un Terrain.
+
+Chaque stratégie implémente ``configurer(t)`` et renvoie le triplet
+``(noeud_entree, noeuds, arcs)`` utilisé par la classe ``Reseau``.
+"""
+import heapq
 
 from Terrain import Terrain, Case
 
+# Coût (M€) d'une case ajoutée au réseau : un noeud + l'arc qui le relie
+COUT_CASE = 1.0 + 1.5
+COUT_CASE_OBSTACLE = 2.0 + 1.5
+
+Config = tuple[int, dict[int, tuple[int, int]], list[tuple[int, int]]]
+
+
+def _dimensions(t: Terrain) -> tuple[int, int]:
+    h = len(t.cases)
+    return h, (len(t.cases[0]) if h else 0)
+
+
+def _voisins(t: Terrain, case: tuple[int, int]):
+    h, w = _dimensions(t)
+    i, j = case
+    for ni, nj in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)):
+        if 0 <= ni < h and 0 <= nj < w:
+            yield ni, nj
+
+
+def _cout_case(t: Terrain, case: tuple[int, int]) -> float:
+    return COUT_CASE_OBSTACLE if t[case[0]][case[1]] == Case.OBSTACLE else COUT_CASE
+
+
+def _construire(entree: tuple[int, int],
+                liaisons: set[tuple[tuple[int, int], tuple[int, int]]]) -> Config:
+    """Convertit un ensemble de liaisons entre cases en (noeud_entree, noeuds, arcs).
+    Les identifiants sont attribués dans l'ordre de lecture du terrain."""
+    cases = {entree}
+    for a, b in liaisons:
+        cases.update((a, b))
+    ids = {c: n for n, c in enumerate(sorted(cases))}
+    noeuds = {n: c for c, n in ids.items()}
+    arcs = sorted({tuple(sorted((ids[a], ids[b]))) for a, b in liaisons})
+    return ids[entree], noeuds, arcs
+
+
 class StrategieReseau:
-    def configurer(self, t: Terrain) -> tuple[int, dict[int, tuple[int, int]], list[int]]:
+    def configurer(self, t: Terrain) -> Config:
         return -1, {}, []
-
-#class StrategieReseauManuelle(StrategieReseau):
-#    def configurer(self, t: Terrain) -> tuple[int, dict[int, tuple[int, int]], list[int]]:
-#        # TODO
-#        return -1, {}, []
-
-#class StrategieReseauAuto(StrategieReseau):
-#    def configurer(self, t: Terrain) -> tuple[int, dict[int, tuple[int, int]], list[int]]:
- #     # TODO
-#        return -1, {}, []
-
 
 
 class StrategieReseauManuelle(StrategieReseau):
-    def configurer(
-        self, t: Terrain
-    ) -> tuple[int, dict[int, tuple[int, int]], list[tuple[int, int]]]:
-        """Configuration manuelle du réseau.
+    """Construction interactive : à chaque tour on affiche le terrain et le
+    réseau, l'utilisateur place un noeud puis choisit à quels voisins
+    existants le relier. La fonction de saisie est injectable (tests)."""
 
-        On demande à l'utilisateur :
-        - d'ajouter des noeuds (ligne, colonne)
-        - d'ajouter des arcs entre ces noeuds
+    def __init__(self, saisie=input, sortie=print):
+        self.saisie = saisie
+        self.sortie = sortie
 
-        Le noeud d'entrée est le noeud posé sur la case d'entrée du terrain.
-        """
-        print("Configuration manuelle du réseau :")
-        print("(indices de lignes et colonnes à partir de 0)")
+    def _afficher(self, t: Terrain, noeuds, arcs, entree_id):
+        from Reseau import Reseau  # import local : évite l'import circulaire
+        r = Reseau()
+        r.noeuds, r.arcs, r.noeud_entree = dict(noeuds), list(arcs), entree_id
+        self.sortie("\n".join("".join(l).rstrip() for l in r._grille(t)))
 
-        noeuds: dict[int, tuple[int, int]] = {}
+    def configurer(self, t: Terrain) -> Config:
+        h, w = _dimensions(t)
+        entree = t.get_entree()
+        if entree == (-1, -1):
+            self.sortie("Le terrain n'a pas d'entrée.")
+            return -1, {}, []
+        noeuds = {0: entree}
         arcs: list[tuple[int, int]] = []
-
-        # Saisie des noeuds
-        next_id = 0
+        ids = {entree: 0}
+        self.sortie("Configuration manuelle : le noeud 0 est placé sur l'entrée.")
+        self.sortie("Saisir 'ligne colonne' pour ajouter un noeud, 'q' pour terminer.")
         while True:
-            rep = input("Ajouter un noeud ? (o/n) : ").strip().lower()
-            if rep != "o":
+            self._afficher(t, noeuds, arcs, 0)
+            rep = self.saisie("Nouveau noeud (ligne colonne) ou q : ").strip().lower()
+            if rep in ("q", "quit", "fin", ""):
                 break
             try:
-                lig = int(input("  ligne : "))
-                col = int(input("  colonne : "))
+                i, j = (int(x) for x in rep.replace(",", " ").split())
             except ValueError:
-                print("Coordonnées invalides, noeud ignoré.")
+                self.sortie("Saisie invalide : deux entiers attendus.")
                 continue
-            noeuds[next_id] = (lig, col)
-            print(f"  -> noeud {next_id} = ({lig}, {col})")
-            next_id += 1
-
-        # Saisie des arcs
-        while True:
-            rep = input("Ajouter un arc ? (o/n) : ").strip().lower()
-            if rep != "o":
-                break
-            try:
-                n1 = int(input("  noeud 1 : "))
-                n2 = int(input("  noeud 2 : "))
-            except ValueError:
-                print("Identifiants invalides, arc ignoré.")
+            if not (0 <= i < h and 0 <= j < w):
+                self.sortie("Case hors du terrain.")
                 continue
-            if n1 in noeuds and n2 in noeuds and n1 != n2:
-                a, b = sorted((n1, n2))
-                if (a, b) not in arcs:
-                    arcs.append((a, b))
-                    print(f"  -> arc ({a}, {b}) ajouté")
-                else:
-                    print("  -> arc déjà présent, ignoré")
+            if (i, j) in ids:
+                self.sortie("Un noeud existe déjà sur cette case.")
+                continue
+            voisins = [ids[v] for v in _voisins(t, (i, j)) if v in ids]
+            if not voisins:
+                self.sortie("Aucun noeud voisin : la case doit toucher le réseau.")
+                continue
+            n = len(noeuds)
+            noeuds[n] = (i, j)
+            ids[(i, j)] = n
+            if len(voisins) == 1:
+                choix = voisins
             else:
-                print("  -> au moins un noeud inexistant, arc ignoré")
+                rep = self.saisie(f"Relier le noeud {n} à quels voisins {voisins} "
+                                  "(ex: '0 3', vide = tous) : ").strip()
+                try:
+                    choix = [int(x) for x in rep.split()] if rep else voisins
+                except ValueError:
+                    choix = voisins
+                choix = [v for v in choix if v in voisins] or voisins[:1]
+            for v in choix:
+                arcs.append(tuple(sorted((n, v))))
+        return 0, noeuds, arcs
 
-        # Détermination du noeud d'entrée
-        entree_coords = t.get_entree()
-        noeud_entree = -1
-        for nid, coords in noeuds.items():
-            if coords == entree_coords:
-                noeud_entree = nid
-                break
 
-        return noeud_entree, noeuds, arcs
+class StrategieReseauCouverture(StrategieReseau):
+    """Stratégie naïve n°1 : le réseau couvre tout le terrain (peigne :
+    une colonne principale sur l'entrée + toutes les lignes)."""
 
+    def configurer(self, t: Terrain) -> Config:
+        h, w = _dimensions(t)
+        ei, ej = t.get_entree()
+        if ei < 0:
+            return -1, {}, []
+        liaisons = set()
+        for i in range(h - 1):
+            liaisons.add(((i, ej), (i + 1, ej)))
+        for i in range(h):
+            for j in range(w - 1):
+                liaisons.add(((i, j), (i, j + 1)))
+        return _construire((ei, ej), liaisons)
+
+
+class StrategieReseauLignes(StrategieReseau):
+    """Stratégie naïve n°2 : une colonne principale passant par l'entrée,
+    puis, pour chaque ligne contenant des clients, une ligne horizontale
+    allant jusqu'au client le plus éloigné. Les obstacles sont ignorés."""
+
+    def configurer(self, t: Terrain) -> Config:
+        ei, ej = t.get_entree()
+        if ei < 0:
+            return -1, {}, []
+        clients = t.get_clients()
+        liaisons = set()
+        lignes = {i for i, _ in clients}
+        if lignes:
+            haut, bas = min(lignes | {ei}), max(lignes | {ei})
+            for i in range(haut, bas):
+                liaisons.add(((i, ej), (i + 1, ej)))
+        for i in lignes:
+            cols = [j for ci, j in clients if ci == i] + [ej]
+            for j in range(min(cols), max(cols)):
+                liaisons.add(((i, j), (i, j + 1)))
+        return _construire((ei, ej), liaisons)
+
+
+def _dijkstra(t: Terrain, sources: dict[tuple[int, int], float]):
+    """Plus courts chemins (coût = somme des coûts des cases traversées)."""
+    dist = dict(sources)
+    pred = {}
+    tas = [(d, c) for c, d in sources.items()]
+    heapq.heapify(tas)
+    while tas:
+        d, c = heapq.heappop(tas)
+        if d > dist.get(c, float("inf")):
+            continue
+        for v in _voisins(t, c):
+            nd = d + _cout_case(t, v)
+            if nd < dist.get(v, float("inf")):
+                dist[v] = nd
+                pred[v] = c
+                heapq.heappush(tas, (nd, v))
+    return dist, pred
+
+
+class StrategieReseauPlusCourtsChemins(StrategieReseau):
+    """Minimise la distance (pondérée) de chaque client à l'entrée :
+    arbre des plus courts chemins depuis l'entrée (Dijkstra)."""
+
+    def configurer(self, t: Terrain) -> Config:
+        entree = t.get_entree()
+        if entree[0] < 0:
+            return -1, {}, []
+        _, pred = _dijkstra(t, {entree: 0.0})
+        liaisons = set()
+        for c in t.get_clients():
+            while c != entree:
+                liaisons.add((pred[c], c))
+                c = pred[c]
+        return _construire(entree, liaisons)
 
 
 class StrategieReseauAuto(StrategieReseau):
-    """Stratégie automatique simple :
-    - Pour chaque client, on crée un chemin rectiligne (Manhattan)
-      depuis l’entrée, en évitant les obstacles avec un petit contournement.
-    """
+    """Minimise le coût total du réseau (problème de l'arbre de Steiner,
+    NP-difficile). Heuristique gloutonne de Takahashi-Matsuyama :
+    on part de l'entrée et, à chaque itération, on raccorde le client le
+    moins cher à atteindre depuis l'arbre déjà construit (Dijkstra
+    multi-sources). Les obstacles sont traversables mais pénalisés."""
 
-    def configurer(self, t: Terrain):
-
+    def configurer(self, t: Terrain) -> Config:
         entree = t.get_entree()
-        clients = t.get_clients()
-        hauteur = t.hauteur
-        largeur = t.largeur
+        if entree[0] < 0:
+            return -1, {}, []
+        arbre = {entree}
+        liaisons = set()
+        restants = set(t.get_clients()) - arbre
+        while restants:
+            dist, pred = _dijkstra(t, {c: 0.0 for c in arbre})
+            cible = min(restants, key=lambda c: (dist[c], c))
+            c = cible
+            while c not in arbre:
+                liaisons.add((pred[c], c))
+                arbre.add(c)
+                c = pred[c]
+            restants -= arbre
+        return _construire(entree, liaisons)
 
-        cases_reseau = set()
-        cases_reseau.add(entree)
 
-        # ------------------------------------------------------
-        # Fonction utilitaire : test si une case est libre
-        # ------------------------------------------------------
-        def libre(i, j):
-            if not (0 <= i < hauteur and 0 <= j < largeur):
-                return False
-            return t.cases[i][j] != Case.OBSTACLE
+class StrategieReseauOptimale(StrategieReseau):
+    """Arbre de Steiner de coût minimal EXACT (algorithme de Dreyfus-Wagner
+    adapté aux poids sur les noeuds). Complexité O(3^k.n + 2^k.n.log n) avec
+    k = nombre de clients : utilisable tant que k reste petit (MAX_CLIENTS)."""
 
-        # ------------------------------------------------------
-        # Fonction : créer un chemin simple entre deux points
-        # ------------------------------------------------------
-        def chemin_simple(src, dst):
-            (si, sj) = src
-            (di, dj) = dst
-            chemin = []
+    MAX_CLIENTS = 12
 
-            i, j = si, sj
+    def configurer(self, t: Terrain) -> Config:
+        entree = t.get_entree()
+        if entree[0] < 0:
+            return -1, {}, []
+        terminaux = [entree] + sorted(set(t.get_clients()))
+        k = len(terminaux)
+        if k - 1 > self.MAX_CLIENTS:
+            return StrategieReseauAuto().configurer(t)
+        h, w = _dimensions(t)
+        cases = [(i, j) for i in range(h) for j in range(w)]
+        poids = {c: _cout_case(t, c) for c in cases}   # noeud + arc vers le parent
+        inf = float("inf")
+        complet = (1 << k) - 1
+        dp = [None] * (1 << k)      # dp[S][c] : coût min d'un arbre reliant S et c
+        retour = [None] * (1 << k)  # pour reconstruire l'arbre
+        for S in range(1, complet + 1):
+            cout = {c: inf for c in cases}
+            orig = {}
+            if S & (S - 1) == 0:                      # singleton
+                c0 = terminaux[S.bit_length() - 1]
+                cout[c0] = poids[c0]
+                orig[c0] = ("feuille",)
+            else:                                     # fusion de deux sous-arbres en c
+                A = (S - 1) & S
+                while A:
+                    B = S ^ A
+                    if A < B:
+                        dA, dB = dp[A], dp[B]
+                        for c in cases:
+                            v = dA[c] + dB[c] - poids[c]
+                            if v < cout[c]:
+                                cout[c] = v
+                                orig[c] = ("fusion", A, B)
+                    A = (A - 1) & S
+            tas = [(v, c) for c, v in cout.items() if v < inf]
+            heapq.heapify(tas)
+            while tas:                                # extension par Dijkstra
+                d, c = heapq.heappop(tas)
+                if d > cout[c]:
+                    continue
+                for v in _voisins(t, c):
+                    nd = d + poids[v]
+                    if nd < cout[v]:
+                        cout[v] = nd
+                        orig[v] = ("chemin", c)
+                        heapq.heappush(tas, (nd, v))
+            dp[S], retour[S] = cout, orig
 
-            # -- Étape 1 : mouvement vertical vers di --
-            while i != di:
-                step = 1 if di > i else -1
-                ni, nj = i + step, j
-
-                if libre(ni, nj):
-                    i = ni
-                else:
-                    # Contournement : essayer j+1 puis j-1
-                    if libre(i, j + 1):
-                        j = j + 1
-                        chemin.append((i, j))
-                    elif libre(i, j - 1):
-                        j = j - 1
-                        chemin.append((i, j))
-                    else:
-                        # Aucun contournement possible : chemin impossible
-                        return []
-
-                chemin.append((i, j))
-
-            # -- Étape 2 : mouvement horizontal vers dj --
-            while j != dj:
-                step = 1 if dj > j else -1
-                ni, nj = i, j + step
-
-                if libre(ni, nj):
-                    j = nj
-                else:
-                    # Contournement vertical
-                    if libre(i + 1, j):
-                        i = i + 1
-                        chemin.append((i, j))
-                    elif libre(i - 1, j):
-                        i = i - 1
-                        chemin.append((i, j))
-                    else:
-                        return []
-
-                chemin.append((i, j))
-
-            return chemin
-
-        # ------------------------------------------------------
-        # Construire les chemins pour tous les clients
-        # ------------------------------------------------------
-        for client in clients:
-            c = chemin_simple(entree, client)
-            for pos in c:
-                cases_reseau.add(pos)
-
-        # ------------------------------------------------------
-        # Construction des noeuds
-        # ------------------------------------------------------
-        noeuds = {}
-        id_par_case = {}
-        for pos in sorted(cases_reseau):
-            nid = len(noeuds)
-            noeuds[nid] = pos
-            id_par_case[pos] = nid
-
-        # noeud d’entrée
-        noeud_entree = id_par_case.get(entree, -1)
-
-        # ------------------------------------------------------
-        # Construction des arcs entre voisins
-        # ------------------------------------------------------
-        arcs = []
-        for (i, j), nid in id_par_case.items():
-            for ni, nj in [(i-1,j), (i+1,j), (i,j-1), (i,j+1)]:
-                if (ni, nj) in id_par_case:
-                    a, b = sorted((nid, id_par_case[(ni, nj)]))
-                    if a != b and (a, b) not in arcs:
-                        arcs.append((a, b))
-
-        return noeud_entree, noeuds, arcs
+        liaisons = set()
+        pile = [(complet, entree)]
+        while pile:
+            S, c = pile.pop()
+            o = retour[S][c]
+            if o[0] == "chemin":
+                liaisons.add((o[1], c))
+                pile.append((S, o[1]))
+            elif o[0] == "fusion":
+                pile.extend([(o[1], c), (o[2], c)])
+        return _construire(entree, liaisons)
